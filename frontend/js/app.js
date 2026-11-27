@@ -64,6 +64,10 @@ const App = {
       };
       return map[this.route] || "OverviewPanel";
     },
+    selectedStrategyVer() {
+      const s = this.strategies.find((x) => x.id === this.selectedStrategy);
+      return s ? s.现行版次 : null;
+    },
   },
   watch: {
     selectedSymbol() {
@@ -126,6 +130,10 @@ const App = {
     },
     selectStrategy(s) {
       this.selectedStrategy = s.id;
+    },
+    async refreshStrategies() {
+      const strat = await api.strategies();
+      this.strategies = strat.items || [];
     },
     async loadSamples(sym) {
       try {
@@ -201,13 +209,15 @@ const App = {
         const res = await api.runBacktest({
           strategy_id: this.selectedStrategy,
           symbol_id: this.selectedSymbol,
+          版次: this.selectedStrategyVer,
         });
-        this.toast = `回测完成 ${res.batch_code}`;
+        this.toast = `回测完成 ${res.batch_code}（v${res.版次}）`;
         const eq = await api.batchEquity(res.batch_id);
         this.lastBatchEquity = eq.points || [];
         this.$nextTick(() => this.paintCharts());
       } catch (e) {
         this.toast = e.message;
+        await this.refreshStrategies();
       }
     },
   },
@@ -240,8 +250,9 @@ const App = {
         <button v-for="st in strategies" :key="st.id"
           class="strategy-item"
           :class="{ sel: selectedStrategy === st.id }"
+          :title="'参数指纹 ' + (st.参数指纹 || '—')"
           @click="selectStrategy(st)">
-          {{ st.名称 }} <span class="num">[{{ st.状态 }}]</span>
+          {{ st.名称 }} <span class="num">v{{ st.现行版次 || 1 }}·{{ st.状态 }}</span>
         </button>
       </aside>
       <main class="col">
@@ -297,7 +308,9 @@ const App = {
         :activity="activity"
         :symbol-id="selectedSymbol"
         :strategy-id="selectedStrategy"
+        :strategy-ver="selectedStrategyVer"
         @toast="onToast"
+        @refresh="refreshStrategies"
       />
       <p v-if="toast" class="num">{{ toast }}</p>
     </main>

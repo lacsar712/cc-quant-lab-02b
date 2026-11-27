@@ -229,6 +229,17 @@ async def api_update_strategy(sid: int):
     return jsonify(item)
 
 
+@app.get("/api/strategies/<int:sid>/versions")
+async def api_strategy_versions(sid: int):
+    gate = _auth_json()
+    if gate:
+        return gate
+    with get_db() as conn:
+        if not strat_svc.get_strategy(conn, sid):
+            return jsonify({"detail": "策略不存在"}), 404
+        return jsonify({"items": strat_svc.list_versions(conn, sid)})
+
+
 @app.get("/api/backtest/batches")
 async def api_batches():
     gate = _auth_json()
@@ -248,9 +259,10 @@ async def api_run_backtest():
     if not ok:
         return jsonify({"error": msg}), 400
     capital = body.get("capital")
+    expect_version = body.get("版次", body.get("expect_version"))
     with get_db() as conn:
         result = bt_svc.run_backtest_batch(
-            conn, int(body["strategy_id"]), int(body["symbol_id"]), capital
+            conn, int(body["strategy_id"]), int(body["symbol_id"]), capital, expect_version
         )
     if not result.get("ok"):
         return jsonify(result), 400
@@ -263,7 +275,12 @@ async def api_batch_equity(bid: int):
     if gate:
         return gate
     with get_db() as conn:
-        return jsonify({"points": bt_svc.batch_equity_curve(conn, bid)})
+        return jsonify(
+            {
+                "points": bt_svc.batch_equity_curve(conn, bid),
+                "batch": bt_svc.get_batch(conn, bid),
+            }
+        )
 
 
 @app.get("/api/sim/positions")

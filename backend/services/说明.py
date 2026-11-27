@@ -7,7 +7,7 @@ from app.db import rows_to_list
 
 def lab_overview(conn) -> dict:
     counts = {}
-    for table in ("品种", "策略", "回测批次", "仿真成交", "风控告警", "盈亏日结"):
+    for table in ("品种", "策略", "策略版次", "回测批次", "仿真成交", "风控告警", "盈亏日结"):
         counts[table] = conn.execute(f"SELECT COUNT(*) c FROM {table}").fetchone()["c"]
     open_alerts = conn.execute(
         "SELECT COUNT(*) c FROM 风控告警 WHERE 已处置=0"

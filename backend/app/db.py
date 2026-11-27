@@ -1,11 +1,19 @@
 """SQLite 架构与连接（衡尺盘业务表）。"""
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
 from app.config import Config
+
+
+def param_fingerprint(params: dict | None) -> str:
+    """锁参指纹：参数集规范化序列化后的 sha256 短码，新旧分册同尺。"""
+    canon = json.dumps(params or {}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS 用户 (
@@ -53,6 +61,18 @@ CREATE TABLE IF NOT EXISTS 策略 (
     更新时间 TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS 策略版次 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    策略_id INTEGER NOT NULL,
+    版次 INTEGER NOT NULL,
+    参数快照 TEXT NOT NULL,
+    参数指纹 TEXT NOT NULL,
+    状态 TEXT NOT NULL DEFAULT '现行',
+    创建时间 TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (策略_id, 版次),
+    FOREIGN KEY (策略_id) REFERENCES 策略(id)
+);
+
 CREATE TABLE IF NOT EXISTS 回测批次 (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     批次号 TEXT NOT NULL UNIQUE,
@@ -63,6 +83,10 @@ CREATE TABLE IF NOT EXISTS 回测批次 (
     状态 TEXT NOT NULL DEFAULT '排队',
     胜率 REAL,
     最大回撤 REAL,
+    版次 INTEGER,
+    参数指纹 TEXT,
+    参数快照 TEXT,
+    拒因 TEXT,
     运行时刻 TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (策略_id) REFERENCES 策略(id),
     FOREIGN KEY (品种_id) REFERENCES 品种(id)
@@ -155,9 +179,39 @@ def get_db(db_path: str | None = None):
         conn.close()
 
 
+def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+
+
+def _migrate(conn) -> None:
+    """既有库补钉：回测批次加版次轨，策略回填版次册 v1（幂等）。"""
+    _ensure_column(conn, "回测批次", "版次", "版次 INTEGER")
+    _ensure_column(conn, "回测批次", "参数指纹", "参数指纹 TEXT")
+    _ensure_column(conn, "回测批次", "参数快照", "参数快照 TEXT")
+    _ensure_column(conn, "回测批次", "拒因", "拒因 TEXT")
+    rows = conn.execute(
+        """SELECT s.id, s.参数匣 FROM 策略 s
+           WHERE NOT EXISTS (SELECT 1 FROM 策略版次 v WHERE v.策略_id = s.id)"""
+    ).fetchall()
+    for r in rows:
+        payload = r["参数匣"] or "{}"
+        try:
+            params = json.loads(payload)
+        except json.JSONDecodeError:
+            params = {}
+        conn.execute(
+            """INSERT INTO 策略版次 (策略_id, 版次, 参数快照, 参数指纹, 状态)
+               VALUES (?,?,?,?, '现行')""",
+            (r["id"], 1, payload, param_fingerprint(params)),
+        )
+
+
 def init_db(db_path: str | None = None) -> None:
     with get_db(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate(conn)
 
 
 def row_to_dict(row: sqlite3.Row | None):

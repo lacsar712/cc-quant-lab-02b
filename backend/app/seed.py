@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.config import Config
 from app.db import get_db, init_db
+from services import 策略 as strat_svc
 
 FIXTURE_SYMBOLS = [
     ("IF主连", "沪深300股指期货", "CFFEX", 300, 0.2),
@@ -63,26 +64,24 @@ def seed_database(db_path: str | None = None) -> dict:
                 (
                     "双均线趋势",
                     "短均线上穿长均线开多，下穿平多",
-                    json.dumps({"fast": 5, "slow": 20, "stop_ticks": 8}, ensure_ascii=False),
+                    {"fast": 5, "slow": 20, "stop_ticks": 8},
                     "就绪",
                 ),
                 (
                     "布林带均值回归",
                     "触及下轨开多，触及上轨平多",
-                    json.dumps({"window": 20, "width": 2.0}, ensure_ascii=False),
+                    {"window": 20, "width": 2.0},
                     "就绪",
                 ),
                 (
                     "日内突破",
                     "开盘区间突破追价，收盘前强平",
-                    json.dumps({"lookback": 30, "risk_pct": 0.01}, ensure_ascii=False),
+                    {"lookback": 30, "risk_pct": 0.01},
                     "草稿",
                 ),
             ]
-            conn.executemany(
-                "INSERT INTO 策略 (名称, 说明, 参数匣, 状态) VALUES (?,?,?,?)",
-                strategies,
-            )
+            for name, note, params, status in strategies:
+                strat_svc.register_strategy(conn, name, note, params, status)
             summary["strategies"] = len(strategies)
         if conn.execute("SELECT COUNT(*) c FROM 规则键值").fetchone()["c"] == 0:
             rules = [
